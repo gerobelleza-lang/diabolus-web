@@ -360,6 +360,30 @@
       <label for="nombreFiscal">Nombre o razón social *</label>
       <input type="text" id="nombreFiscal" placeholder="Mi Empresa S.L.">
 
+      <!-- ── Vocativo (preferred_address) ───────────────────────────── -->
+      <label style="margin-top: 1.5rem; margin-bottom: 0.5rem; display: block; font-weight: 600;">¿Cómo te llamo? *</label>
+      <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1rem;">Así es como Diablilla se dirigirá a ti en el chat y en las llamadas telefónicas.</p>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 1.5rem;">
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; padding: 0.75rem; border: 2px solid var(--border-color); border-radius: 0.75rem; background: var(--bg-tertiary); transition: all .2s;">
+          <input type="radio" name="vocativo" value="jefe" checked style="cursor: pointer;">
+          <span>👨 Jefe</span>
+        </label>
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; padding: 0.75rem; border: 2px solid var(--border-color); border-radius: 0.75rem; background: var(--bg-tertiary); transition: all .2s;">
+          <input type="radio" name="vocativo" value="jefa" style="cursor: pointer;">
+          <span>👩 Jefa</span>
+        </label>
+      </div>
+      <div style="margin-bottom: 1.5rem;">
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; padding: 0.75rem; border: 2px solid var(--border-color); border-radius: 0.75rem; background: var(--bg-tertiary); transition: all .2s;">
+          <input type="radio" name="vocativo" value="nombre" style="cursor: pointer;">
+          <span>📝 Mi nombre</span>
+        </label>
+      </div>
+      <div id="nameInputContainer" style="display:none; margin-bottom: 1rem;">
+        <label for="ownerName">Tu nombre *</label>
+        <input type="text" id="ownerName" placeholder="Escribe tu nombre" autocomplete="off">
+      </div>
+
       <div class="error-msg" id="errStep1"></div>
       <button class="btn-primary" id="btnStep1" onclick="saveStep1()">Continuar →</button>
     </div>
@@ -505,6 +529,21 @@ async function init() {
   if (status.salon.nif) document.getElementById('nif').value = status.salon.nif
   if (status.salon.nombre_fiscal) document.getElementById('nombreFiscal').value = status.salon.nombre_fiscal
 
+  // Add event listener for vocativo radio buttons
+  document.querySelectorAll('input[name="vocativo"]').forEach(radio => {
+    radio.addEventListener('change', () => {
+      const container = document.getElementById('nameInputContainer')
+      const nameInput = document.getElementById('ownerName')
+      if (radio.value === 'nombre') {
+        container.style.display = 'block'
+        nameInput.focus()
+      } else {
+        container.style.display = 'none'
+        nameInput.value = ''
+      }
+    })
+  })
+
   onboardingStep = status.onboarding_step || 1
   showStep(onboardingStep)
 }
@@ -538,11 +577,15 @@ function showStep(n) {
 async function saveStep1() {
   const nif = document.getElementById('nif').value.trim().toUpperCase()
   const nombre = document.getElementById('nombreFiscal').value.trim()
+  const vocativo = document.querySelector('input[name="vocativo"]:checked')?.value
+  const ownerName = document.getElementById('ownerName').value.trim()
   const errEl = document.getElementById('errStep1')
   errEl.textContent = ''
 
   if (!nif) { errEl.textContent = 'El NIF/CIF es obligatorio'; return }
   if (!nombre) { errEl.textContent = 'El nombre fiscal es obligatorio'; return }
+  if (!vocativo) { errEl.textContent = 'Selecciona cómo quieres que te llame'; return }
+  if (vocativo === 'nombre' && !ownerName) { errEl.textContent = 'Ingresa tu nombre'; return }
 
   const btn = document.getElementById('btnStep1')
   btn.disabled = true; btn.textContent = 'Guardando…'
@@ -551,6 +594,22 @@ async function saveStep1() {
   btn.disabled = false; btn.textContent = 'Continuar →'
 
   if (res?.error) { errEl.textContent = res.error; return }
+
+  // Save vocativo to brain settings
+  try {
+    const vocRes = await fetch('/api/agent/brain/address', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        preferred_address: vocativo,
+        owner_name: vocativo === 'nombre' ? ownerName : null,
+      }),
+    })
+    if (!vocRes.ok) console.error('Error saving vocativo:', await vocRes.text())
+  } catch (e) {
+    console.error('Error saving vocativo:', e)
+  }
+
   onboardingStep = 2
   showStep(2)
 }

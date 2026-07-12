@@ -122,8 +122,42 @@
           <span class="info-value" id="personality">—</span>
         </div>
         <div class="info-row">
+          <span class="info-label">¿Cómo te llamo?</span>
+          <span class="info-value" id="vocativoDisplay">—</span>
+        </div>
+        <div class="info-row">
           <span class="info-label">Configurar</span>
-          <a href="chat.html" class="btn btn-outline">Abrir Diablilla</a>
+          <button class="btn btn-outline" onclick="toggleVocativoForm()">Cambiar dirección</button>
+        </div>
+
+        <!-- Vocativo form (hidden by default) -->
+        <div id="vocativoForm" style="display:none; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border-color);">
+          <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+            ¿Cómo prefieres que Diablilla te hable?
+          </p>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-bottom: 1rem;">
+            <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; padding: 0.75rem; border: 1px solid var(--border-color); border-radius: 0.5rem; background: var(--bg-tertiary);">
+              <input type="radio" name="vocativo" value="jefe" id="vocativo_jefe">
+              <span style="flex: 1;">👨 Jefe</span>
+            </label>
+            <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; padding: 0.75rem; border: 1px solid var(--border-color); border-radius: 0.5rem; background: var(--bg-tertiary);">
+              <input type="radio" name="vocativo" value="jefa" id="vocativo_jefa">
+              <span style="flex: 1;">👩 Jefa</span>
+            </label>
+          </div>
+          <div style="margin-bottom: 1rem;">
+            <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; padding: 0.75rem; border: 1px solid var(--border-color); border-radius: 0.5rem; background: var(--bg-tertiary);">
+              <input type="radio" name="vocativo" value="nombre" id="vocativo_nombre">
+              <span>📝 Mi nombre</span>
+            </label>
+          </div>
+          <div id="nameInputContainer" style="display:none; margin-bottom: 1rem;">
+            <input type="text" id="ownerName" placeholder="Tu nombre"
+              style="width: 100%; padding: 0.6rem; border: 1px solid var(--border-color); border-radius: 0.5rem; background: var(--bg-tertiary); color: var(--text-primary);">
+          </div>
+          <button class="btn btn-primary" onclick="saveVocativo()" style="width: 100%; margin-bottom: 0.5rem;">Guardar dirección</button>
+          <button class="btn btn-outline" onclick="toggleVocativoForm()" style="width: 100%;">Cancelar</button>
+          <div id="vocativoMsg" style="display:none; font-size: 0.9rem; margin-top: 1rem; padding: 0.75rem; border-radius: 0.5rem;"></div>
         </div>
       </div>
 
@@ -362,6 +396,16 @@
         const tiers = { rapida: '⚡ Rápida (Gemini Flash)', inteligente: '🧠 Inteligente (GPT-4.1)', brillante: '👑 Brillante (Claude Sonnet)' };
         document.getElementById('brainTier').textContent = tiers[d.brain_tier] || d.brain_tier || '⚡ Rápida';
         document.getElementById('personality').textContent = d.personality || 'Diablilla';
+
+        // Load vocativo
+        const preferred = d.preferred_address || 'jefe';
+        const ownerName = d.owner_name || null;
+        updateVocativoDisplay(preferred, ownerName);
+
+        // Initialize form radio buttons
+        document.getElementById('vocativo_' + preferred).checked = true;
+        if (ownerName) document.getElementById('ownerName').value = ownerName;
+        if (preferred === 'nombre') document.getElementById('nameInputContainer').style.display = 'block';
       } catch {}
     })();
 
@@ -387,6 +431,92 @@
     function logout() {
       localStorage.clear();
       window.location.href = 'index-login.html';
+    }
+
+    // ── Vocativo (preferred_address) management ──────────────────────────
+    function updateVocativoDisplay(preferred, ownerName) {
+      const labels = {
+        jefe: '👨 Jefe',
+        jefa: '👩 Jefa',
+        nombre: `📝 ${ownerName || 'Mi nombre'}`,
+      };
+      document.getElementById('vocativoDisplay').textContent = labels[preferred] || '—';
+    }
+
+    function toggleVocativoForm() {
+      const form = document.getElementById('vocativoForm');
+      form.style.display = form.style.display === 'none' ? 'block' : 'none';
+    }
+
+    function toggleNameInput() {
+      const selected = document.querySelector('input[name="vocativo"]:checked')?.value;
+      const container = document.getElementById('nameInputContainer');
+      container.style.display = selected === 'nombre' ? 'block' : 'none';
+    }
+
+    // Add event listeners to radio buttons
+    document.addEventListener('DOMContentLoaded', () => {
+      const radios = document.querySelectorAll('input[name="vocativo"]');
+      radios.forEach(radio => {
+        radio.addEventListener('change', toggleNameInput);
+      });
+    });
+
+    async function saveVocativo() {
+      const selected = document.querySelector('input[name="vocativo"]:checked')?.value;
+      const ownerName = document.getElementById('ownerName').value;
+      const msgEl = document.getElementById('vocativoMsg');
+
+      if (!selected) {
+        msgEl.style.display = 'block';
+        msgEl.style.color = '#ef4444';
+        msgEl.style.background = 'rgba(239,68,68,.1)';
+        msgEl.textContent = 'Selecciona una opción';
+        return;
+      }
+
+      if (selected === 'nombre' && !ownerName.trim()) {
+        msgEl.style.display = 'block';
+        msgEl.style.color = '#ef4444';
+        msgEl.style.background = 'rgba(239,68,68,.1)';
+        msgEl.textContent = 'Ingresa tu nombre';
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API}/api/agent/brain/address`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            preferred_address: selected,
+            owner_name: selected === 'nombre' ? ownerName.trim() : null,
+          }),
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          msgEl.style.display = 'block';
+          msgEl.style.color = '#ef4444';
+          msgEl.style.background = 'rgba(239,68,68,.1)';
+          msgEl.textContent = err.error || 'Error al guardar';
+          return;
+        }
+
+        const data = await res.json();
+        msgEl.style.display = 'block';
+        msgEl.style.color = '#22c55e';
+        msgEl.style.background = 'rgba(34,197,94,.1)';
+        msgEl.textContent = data.message || 'Guardado correctamente';
+
+        updateVocativoDisplay(selected, selected === 'nombre' ? ownerName : null);
+        setTimeout(() => toggleVocativoForm(), 1500);
+      } catch (err) {
+        msgEl.style.display = 'block';
+        msgEl.style.color = '#ef4444';
+        msgEl.style.background = 'rgba(239,68,68,.1)';
+        msgEl.textContent = 'Error en la solicitud';
+        console.error('Error saving vocativo:', err);
+      }
     }
   </script>
 <script src="sidebar.js?v=3"></script>
