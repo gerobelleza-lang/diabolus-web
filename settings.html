@@ -127,6 +127,47 @@
         </div>
       </div>
 
+      <!-- Voz Telefónica -->
+      <div class="card">
+        <h2>☎️ Voz Telefónica</h2>
+        <div class="info-row">
+          <span class="info-label">PIN de acceso (6 dígitos)</span>
+          <span class="info-value" id="pinStatus">Cargando...</span>
+        </div>
+        <div id="pinSection" style="display:none; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border-color);">
+          <!-- Establecer PIN por primera vez -->
+          <div id="setPinForm" style="display:none;">
+            <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+              Configura un código PIN de 6 dígitos para acceso seguro a través de llamadas telefónicas.
+            </p>
+            <input type="text" id="newPin" placeholder="Ingresa 6 dígitos" maxlength="6" inputmode="numeric"
+              style="width: 100%; padding: 0.6rem; border: 1px solid var(--border-color); border-radius: 0.5rem; background: var(--bg-tertiary); color: var(--text-primary); margin-bottom: 0.5rem;">
+            <button class="btn btn-primary" onclick="saveNewPin()" style="width: 100%;">Establecer PIN</button>
+          </div>
+
+          <!-- Cambiar PIN existente -->
+          <div id="changePinForm" style="display:none;">
+            <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+              Por seguridad, verifica tu PIN actual antes de cambiarlo.
+            </p>
+            <input type="text" id="currentPin" placeholder="PIN actual (6 dígitos)" maxlength="6" inputmode="numeric"
+              style="width: 100%; padding: 0.6rem; border: 1px solid var(--border-color); border-radius: 0.5rem; background: var(--bg-tertiary); color: var(--text-primary); margin-bottom: 0.5rem;">
+            <input type="text" id="newPinChange" placeholder="Nuevo PIN (6 dígitos)" maxlength="6" inputmode="numeric"
+              style="width: 100%; padding: 0.6rem; border: 1px solid var(--border-color); border-radius: 0.5rem; background: var(--bg-tertiary); color: var(--text-primary); margin-bottom: 0.5rem;">
+            <button class="btn btn-primary" onclick="changePin()" style="width: 100%;">Cambiar PIN</button>
+            <button class="btn btn-outline" onclick="toggleChangePin()" style="width: 100%; margin-top: 0.5rem;">Cancelar</button>
+          </div>
+
+          <!-- Estado + acciones -->
+          <div id="pinActions" style="display:none;">
+            <button class="btn btn-outline" onclick="toggleChangePin()">Cambiar PIN</button>
+          </div>
+
+          <div id="errorMsg" style="display:none; color: #ef4444; font-size: 0.9rem; margin-top: 1rem; padding: 0.75rem; background: rgba(239,68,68,.1); border-radius: 0.5rem;"></div>
+          <div id="successMsg" style="display:none; color: #22c55e; font-size: 0.9rem; margin-top: 1rem; padding: 0.75rem; background: rgba(34,197,94,.1); border-radius: 0.5rem;"></div>
+        </div>
+      </div>
+
       <!-- Sesión -->
       <div class="card">
         <h2>🔐 Sesión</h2>
@@ -143,6 +184,140 @@
     const token = localStorage.getItem('sb_access_token');
     if (!token) window.location.href = 'index-login.html';
 
+    // ── Voice PIN Management ──────────────────────────────────────
+    async function checkPinStatus() {
+      try {
+        const r = await fetch(`${API}/api/voice/pin/status`, { headers });
+        const d = await r.json();
+        const statusEl = document.getElementById('pinStatus');
+        const pinSectionEl = document.getElementById('pinSection');
+        const setPinEl = document.getElementById('setPinForm');
+        const changePinEl = document.getElementById('changePinForm');
+        const actionsEl = document.getElementById('pinActions');
+
+        pinSectionEl.style.display = 'block';
+
+        if (d.pinSet) {
+          statusEl.innerHTML = '✅ Configurado';
+          setPinEl.style.display = 'none';
+          changePinEl.style.display = 'none';
+          actionsEl.style.display = 'block';
+        } else {
+          statusEl.innerHTML = '❌ No configurado';
+          setPinEl.style.display = 'block';
+          changePinEl.style.display = 'none';
+          actionsEl.style.display = 'none';
+        }
+      } catch (err) {
+        console.error('Error checking PIN status:', err);
+        document.getElementById('pinStatus').textContent = '—';
+      }
+    }
+
+    function toggleChangePin() {
+      const changePinEl = document.getElementById('changePinForm');
+      const actionsEl = document.getElementById('pinActions');
+      if (changePinEl.style.display === 'none') {
+        changePinEl.style.display = 'block';
+        actionsEl.style.display = 'none';
+        document.getElementById('currentPin').value = '';
+        document.getElementById('newPinChange').value = '';
+      } else {
+        changePinEl.style.display = 'none';
+        actionsEl.style.display = 'block';
+      }
+      hideMessages();
+    }
+
+    async function saveNewPin() {
+      const pin = document.getElementById('newPin').value.trim();
+      if (!pin.match(/^\d{6}$/)) {
+        showError('PIN debe tener exactamente 6 dígitos');
+        return;
+      }
+
+      try {
+        const r = await fetch(`${API}/api/voice/pin/set`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ newPin: pin }),
+        });
+        const d = await r.json();
+
+        if (!r.ok) {
+          showError(d.error || 'Error al establecer PIN');
+          return;
+        }
+
+        showSuccess('PIN establecido. Voz habilitada.');
+        document.getElementById('newPin').value = '';
+        setTimeout(checkPinStatus, 1500);
+      } catch (err) {
+        showError('Error de conexión');
+      }
+    }
+
+    async function changePin() {
+      const currentPin = document.getElementById('currentPin').value.trim();
+      const newPin = document.getElementById('newPinChange').value.trim();
+
+      if (!currentPin.match(/^\d{6}$/)) {
+        showError('PIN actual debe tener 6 dígitos');
+        return;
+      }
+      if (!newPin.match(/^\d{6}$/)) {
+        showError('PIN nuevo debe tener 6 dígitos');
+        return;
+      }
+      if (currentPin === newPin) {
+        showError('PIN nuevo debe ser diferente');
+        return;
+      }
+
+      try {
+        const r = await fetch(`${API}/api/voice/pin/change`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ currentPin, newPin }),
+        });
+        const d = await r.json();
+
+        if (!r.ok) {
+          showError(d.error || 'Error al cambiar PIN');
+          return;
+        }
+
+        showSuccess('PIN cambiado correctamente');
+        document.getElementById('currentPin').value = '';
+        document.getElementById('newPinChange').value = '';
+        setTimeout(() => {
+          toggleChangePin();
+          checkPinStatus();
+        }, 1500);
+      } catch (err) {
+        showError('Error de conexión');
+      }
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('errorMsg');
+      el.textContent = msg;
+      el.style.display = 'block';
+      document.getElementById('successMsg').style.display = 'none';
+    }
+
+    function showSuccess(msg) {
+      const el = document.getElementById('successMsg');
+      el.textContent = msg;
+      el.style.display = 'block';
+      document.getElementById('errorMsg').style.display = 'none';
+    }
+
+    function hideMessages() {
+      document.getElementById('errorMsg').style.display = 'none';
+      document.getElementById('successMsg').style.display = 'none';
+    }
+
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     // Load subscription info
@@ -152,6 +327,9 @@
           fetch(`${API}/api/stripe/subscription`, { headers }),
           fetch(`${API}/api/dashboard/stats`, { headers }).catch(() => null),
         ]);
+
+        // Check PIN status
+        checkPinStatus().catch(() => {});
 
         const sub = await subR.json();
         const profile = profileR ? await profileR.json().catch(() => ({})) : {};

@@ -476,6 +476,15 @@ async function init() {
 
   // Cargar estado
   const status = await apiFetch('GET', '/api/onboarding/status')
+
+  // Si 401: token expirado o inválido
+  if (status?.error && status.error.includes('Unauthorized')) {
+    localStorage.removeItem('diabolus_token')
+    showTokenError('Tu sesión ha expirado. Por favor, vuelve a iniciar sesión.')
+    setTimeout(() => { window.location.href = 'register.html' }, 3000)
+    return
+  }
+
   if (!status || status.error) { window.location.href = 'register.html'; return }
 
   SALON_ID = status.salon.id
@@ -563,31 +572,106 @@ function previewLogo(evt) {
   reader.readAsDataURL(file)
 }
 
+// Compress image client-side if > 1MB
+async function compressImage(file, maxSizeMB = 1) {
+  const maxBytes = maxSizeMB * 1024 * 1024
+  if (file.size <= maxBytes) return file
+
+  return new Promise((resolve) => {
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      const img = new Image()
+      img.onload = () => {
+        const canvas = document.createElement('canvas')
+        let width = img.width, height = img.height
+        // Reduce 30% if too large
+        if (width > 2000 || height > 2000) {
+          width = Math.round(width * 0.7)
+          height = Math.round(height * 0.7)
+        }
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, width, height)
+        // Convert to blob with quality 0.8
+        canvas.toBlob((blob) => {
+          resolve(new File([blob], file.name, { type: file.type }))
+        }, file.type, 0.8)
+      }
+      img.src = e.target.result
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
 async function uploadLogo() {
   const file = document.getElementById('logoFile').files[0]
   if (!file) { skipStep(); return }
 
   const errEl = document.getElementById('errStep2')
   errEl.textContent = ''
-  if (file.size > 2 * 1024 * 1024) { errEl.textContent = 'El logo no puede superar 2 MB'; return }
+
+  if (file.size > 2 * 1024 * 1024) {
+    errEl.textContent = 'El logo es muy grande. Comprimiendo…'
+    // Try to compress instead of blocking
+  }
 
   const btn = document.getElementById('btnStep2')
-  btn.disabled = true; btn.textContent = 'Subiendo…'
+  btn.disabled = true
+  btn.textContent = 'Comprimiendo…'
+
+  // Compress if needed
+  let uploadFile = file
+  if (file.size > 1024 * 1024) {
+    try {
+      uploadFile = await compressImage(file, 1)
+    } catch (err) {
+      errEl.textContent = 'Error al comprimir imagen. Salta este paso.'
+      btn.disabled = false
+      btn.textContent = 'Subir logo →'
+      return
+    }
+  }
+
+  btn.textContent = 'Subiendo… (esto puede tomar un momento)'
 
   const fd = new FormData()
-  fd.append('logo', file)
+  fd.append('logo', uploadFile)
 
-  const res = await fetch(`${API}/api/onboarding/logo`, {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${TOKEN}` },
-    body: fd,
-  }).then(r => r.json()).catch(() => null)
+  // Upload with 30s timeout
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 30000)
 
-  btn.disabled = false; btn.textContent = 'Subir logo →'
+  try {
+    const res = await fetch(`${API}/api/onboarding/logo`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${TOKEN}` },
+      body: fd,
+      signal: controller.signal,
+    }).then(r => r.json())
 
-  if (res?.error) { errEl.textContent = res.error; return }
-  onboardingStep = 3
-  showStep(3)
+    clearTimeout(timeoutId)
+    btn.disabled = false
+    btn.textContent = 'Subir logo →'
+
+    if (res?.error) {
+      errEl.textContent = res.error + ' Puedes saltar este paso.'
+      return
+    }
+
+    onboardingStep = 3
+    showStep(3)
+  } catch (err) {
+    clearTimeout(timeoutId)
+    btn.disabled = false
+    btn.textContent = 'Subir logo →'
+
+    if (err.name === 'AbortError') {
+      errEl.textContent = 'Subida lenta. Puedes saltar este paso e intentar después.'
+    } else {
+      errEl.textContent = 'Error de conexión. Puedes saltar este paso.'
+    }
+  }
 }
 
 // ─── Step 3 (Canal) ────────────────────────────────────────────────────────
@@ -714,8 +798,50 @@ function scrollChat() {
 async function skipStep() {
   const res = await apiFetch('POST', '/api/onboarding/skip')
   if (res?.error) { console.warn('skip error', res.error); return }
+
+  // Show skip confirmation (especially for logo)
+  if (onboardingStep === 2) {
+    const msg = document.createElement('div')
+    msg.style.cssText = `
+      position: fixed; top: 1rem; right: 1rem;
+      background: rgba(34,197,94,.9); color: white;
+      padding: 0.75rem 1rem; border-radius: 0.5rem;
+      font-size: 0.9rem; z-index: 9999; animation: slideIn 0.3s ease;
+    `
+    msg.textContent = '⏭️ Logo saltado. Puedes añadirlo después en configuración.'
+    document.body.appendChild(msg)
+    setTimeout(() => msg.remove(), 3000)
+  }
+
   onboardingStep = (res?.next_step) || (onboardingStep + 1)
   showStep(onboardingStep)
+}
+
+function showTokenError(message) {
+  const overlay = document.createElement('div')
+  overlay.style.cssText = `
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.7);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 10000;
+  `
+  const card = document.createElement('div')
+  card.style.cssText = `
+    background: var(--bg-secondary);
+    border: 2px solid #ef4444;
+    border-radius: 1rem;
+    padding: 2rem;
+    max-width: 400px;
+    text-align: center;
+  `
+  card.innerHTML = `
+    <div style="font-size: 3rem; margin-bottom: 1rem;">⚠️</div>
+    <h2 style="margin-bottom: 0.5rem;">Sesión expirada</h2>
+    <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">${message}</p>
+    <p style="font-size: 0.9rem; color: var(--text-tertiary);">Redirigiendo en 3 segundos...</p>
+  `
+  overlay.appendChild(card)
+  document.body.appendChild(overlay)
 }
 
 // ─── Finish ───────────────────────────────────────────────────────────────
@@ -732,7 +858,14 @@ async function apiFetch(method, path, body) {
     }
     if (body) opts.body = JSON.stringify(body)
     const r = await fetch(API + path, opts)
-    return await r.json()
+    const data = await r.json()
+
+    // Handle auth errors (token expired or invalid)
+    if (r.status === 401) {
+      return { error: 'Unauthorized: Session expired. Please log in again.' }
+    }
+
+    return data
   } catch { return null }
 }
 
